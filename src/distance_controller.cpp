@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <vector>
 
@@ -14,18 +15,39 @@ using namespace std::chrono_literals;
 
 class DistanceController : public rclcpp::Node {
 public:
-  DistanceController() : Node("distance_controller_node") {
+  DistanceController(int scene_number)
+      : Node("distance_controller_node"), scene_number_(scene_number) {
+    SelectWaypoints();
     cmd_vel_pub_ = create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
         "/odometry/filtered", 10,
         std::bind(&DistanceController::odom_callback, this, std::placeholders::_1));
     timer_ = create_wall_timer(100ms, std::bind(&DistanceController::control_loop, this));
     RCLCPP_INFO(get_logger(),
-                "Distance controller started: Kp = %.2f, Ki = %.2f, Kd = %.2f, max speed = %.2f",
-                kp_, ki_, kd_, max_speed_);
+                "Distance controller started: scene = %d, %zu waypoints, Kp = %.2f, Ki = %.2f, "
+                "Kd = %.2f, max speed = %.2f",
+                scene_number_, waypoints_.size(), kp_, ki_, kd_, max_speed_);
   }
 
 private:
+  void SelectWaypoints() {
+    switch (scene_number_) {
+    case 1:
+      waypoints_ = {{0.0, 1.0, 0.0},  {0.0, -1.0, 0.0}, {0.0, -1.0, 0.0},
+                    {0.0, 1.0, 0.0},  {1.0, 1.0, 0.0},  {-1.0, -1.0, 0.0},
+                    {1.0, -1.0, 0.0}, {-1.0, 1.0, 0.0}, {1.0, 0.0, 0.0},
+                    {-1.0, 0.0, 0.0}};
+      max_speed_ = 0.8;
+      break;
+    case 2:
+      waypoints_ = {{0.3, 0.0, 0.0}, {0.0, -0.3, 0.0}, {0.0, 0.3, 0.0}, {-0.3, 0.0, 0.0}};
+      max_speed_ = 0.3;
+      break;
+    default:
+      RCLCPP_ERROR(get_logger(), "Invalid Scene Number: %d", scene_number_);
+    }
+  }
+
   void odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg) {
     x_ = msg->pose.pose.position.x;
     y_ = msg->pose.pose.position.y;
@@ -128,17 +150,13 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
 
+  int scene_number_;
   double x_ = 0.0;
   double y_ = 0.0;
   double yaw_ = 0.0;
   bool odom_received_ = false;
 
-  const std::vector<std::vector<double>> waypoints_ = {
-      {0.0, 1.0, 0.0},   {0.0, -1.0, 0.0},
-      {0.0, -1.0, 0.0},  {0.0, 1.0, 0.0},
-      {1.0, 1.0, 0.0},   {-1.0, -1.0, 0.0},
-      {1.0, -1.0, 0.0},  {-1.0, 1.0, 0.0},
-      {1.0, 0.0, 0.0},   {-1.0, 0.0, 0.0}};
+  std::vector<std::vector<double>> waypoints_;
   size_t index_ = 0;
   bool segment_started_ = false;
   bool reached_ = false;
@@ -154,7 +172,7 @@ private:
   const double ki_ = 0.1;
   const double kd_ = 0.4;
   const double dt_ = 0.1;
-  const double max_speed_ = 0.8;
+  double max_speed_ = 0.8;
   const double integral_max_ = 0.5;
   const double tolerance_ = 0.01;
   double integral_ = 0.0;
@@ -163,7 +181,14 @@ private:
 
 int main(int argc, char **argv) {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<DistanceController>());
+  int scene_number = 1;
+  if (argc > 1) {
+    scene_number = std::atoi(argv[1]);
+  }
+  auto node = std::make_shared<DistanceController>(scene_number);
+  rclcpp::executors::MultiThreadedExecutor executor;
+  executor.add_node(node);
+  executor.spin();
   rclcpp::shutdown();
   return 0;
 }
