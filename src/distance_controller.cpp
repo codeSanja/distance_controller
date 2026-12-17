@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <memory>
@@ -19,7 +20,8 @@ public:
         "/odometry/filtered", 10,
         std::bind(&DistanceController::odom_callback, this, std::placeholders::_1));
     timer_ = create_wall_timer(100ms, std::bind(&DistanceController::control_loop, this));
-    RCLCPP_INFO(get_logger(), "Distance controller started");
+    RCLCPP_INFO(get_logger(), "Distance controller started: Kp = %.2f, Ki = %.2f, Kd = %.2f",
+                kp_, ki_, kd_);
   }
 
 private:
@@ -55,16 +57,26 @@ private:
       return;
     }
 
+    integral_ += dt_ * distance;
+    integral_ = std::min(integral_, integral_max_);
+    const double derivative = (distance - prev_error_) / dt_;
+    prev_error_ = distance;
+
+    const double p_term = kp_ * distance;
+    const double i_term = ki_ * integral_;
+    const double d_term = kd_ * derivative;
+    double speed = p_term + i_term + d_term;
+    speed = std::clamp(speed, 0.0, max_speed_);
+
     const double ex_robot = std::cos(yaw_) * ex + std::sin(yaw_) * ey;
     const double ey_robot = -std::sin(yaw_) * ex + std::cos(yaw_) * ey;
-    const double speed = kp_ * distance;
     cmd.linear.x = speed * ex_robot / distance;
     cmd.linear.y = speed * ey_robot / distance;
     cmd_vel_pub_->publish(cmd);
 
     RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500,
-                         "traveled = %.3f, distance left = %.3f, speed = %.3f",
-                         traveled, distance, speed);
+                         "left = %.3f | P = %.3f, I = %.3f, D = %.3f -> speed = %.3f",
+                         distance, p_term, i_term, d_term, speed);
   }
 
   void start_segment() {
@@ -75,6 +87,8 @@ private:
     start_y_ = y_;
     target_x_ = x_ + std::cos(yaw_) * dx - std::sin(yaw_) * dy;
     target_y_ = y_ + std::sin(yaw_) * dx + std::cos(yaw_) * dy;
+    integral_ = 0.0;
+    prev_error_ = std::hypot(dx, dy);
     segment_started_ = true;
     RCLCPP_INFO(get_logger(), "Waypoint %zu: dx = %.2f, dy = %.2f -> target x = %.3f, y = %.3f",
                 index_ + 1, dx, dy, target_x_, target_y_);
@@ -102,8 +116,15 @@ private:
   double target_x_ = 0.0;
   double target_y_ = 0.0;
 
-  const double kp_ = 0.5;
+  const double kp_ = 1.0;
+  const double ki_ = 0.1;
+  const double kd_ = 0.2;
+  const double dt_ = 0.1;
+  const double max_speed_ = 0.5;
+  const double integral_max_ = 0.5;
   const double tolerance_ = 0.02;
+  double integral_ = 0.0;
+  double prev_error_ = 0.0;
 };
 
 int main(int argc, char **argv) {
