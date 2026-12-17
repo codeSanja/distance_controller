@@ -143,7 +143,7 @@ private:
   bool segment_started_ = false;
   bool reached_ = false;
   int pause_ticks_ = 0;
-  const int pause_ticks_max_ = 20;
+  const int pause_ticks_max_ = 30;
   rclcpp::Time segment_start_time_;
   double start_x_ = 0.0;
   double start_y_ = 0.0;
