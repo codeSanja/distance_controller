@@ -39,6 +39,17 @@ private:
     if (!odom_received_) {
       return;
     }
+
+    geometry_msgs::msg::Twist cmd;
+    if (index_ >= waypoints_.size()) {
+      cmd_vel_pub_->publish(cmd);
+      RCLCPP_INFO(get_logger(), "All %zu waypoints done, final x = %.3f, y = %.3f",
+                  waypoints_.size(), x_, y_);
+      timer_->cancel();
+      rclcpp::shutdown();
+      return;
+    }
+
     if (!segment_started_) {
       start_segment();
     }
@@ -48,12 +59,19 @@ private:
     const double distance = std::hypot(ex, ey);
     const double traveled = std::hypot(x_ - start_x_, y_ - start_y_);
 
-    geometry_msgs::msg::Twist cmd;
-    if (distance < tolerance_) {
+    if (!reached_ && distance < tolerance_) {
+      reached_ = true;
+      RCLCPP_INFO(get_logger(), "Reached waypoint %zu: traveled = %.3f, distance left = %.3f",
+                  index_ + 1, traveled, distance);
+    }
+
+    if (reached_) {
       cmd_vel_pub_->publish(cmd);
-      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
-                           "Reached waypoint %zu: traveled = %.3f, distance left = %.3f",
-                           index_ + 1, traveled, distance);
+      pause_ticks_++;
+      if (pause_ticks_ >= pause_ticks_max_) {
+        index_++;
+        segment_started_ = false;
+      }
       return;
     }
 
@@ -83,12 +101,18 @@ private:
     const std::vector<double> &wp = waypoints_[index_];
     const double dx = wp[0];
     const double dy = wp[1];
+    if (index_ == 0) {
+      target_x_ = x_;
+      target_y_ = y_;
+    }
     start_x_ = x_;
     start_y_ = y_;
-    target_x_ = x_ + std::cos(yaw_) * dx - std::sin(yaw_) * dy;
-    target_y_ = y_ + std::sin(yaw_) * dx + std::cos(yaw_) * dy;
+    target_x_ += std::cos(yaw_) * dx - std::sin(yaw_) * dy;
+    target_y_ += std::sin(yaw_) * dx + std::cos(yaw_) * dy;
     integral_ = 0.0;
-    prev_error_ = std::hypot(dx, dy);
+    prev_error_ = std::hypot(target_x_ - x_, target_y_ - y_);
+    reached_ = false;
+    pause_ticks_ = 0;
     segment_started_ = true;
     RCLCPP_INFO(get_logger(), "Waypoint %zu: dx = %.2f, dy = %.2f -> target x = %.3f, y = %.3f",
                 index_ + 1, dx, dy, target_x_, target_y_);
@@ -111,6 +135,9 @@ private:
       {1.0, 0.0, 0.0},   {-1.0, 0.0, 0.0}};
   size_t index_ = 0;
   bool segment_started_ = false;
+  bool reached_ = false;
+  int pause_ticks_ = 0;
+  const int pause_ticks_max_ = 20;
   double start_x_ = 0.0;
   double start_y_ = 0.0;
   double target_x_ = 0.0;
