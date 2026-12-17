@@ -1,5 +1,7 @@
 #include <chrono>
+#include <cmath>
 #include <memory>
+#include <vector>
 
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -35,8 +37,23 @@ private:
     if (!odom_received_) {
       return;
     }
+    if (!segment_started_) {
+      start_segment();
+    }
     RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
-                         "x = %.3f, y = %.3f, yaw = %.3f", x_, y_, yaw_);
+                         "x = %.3f, y = %.3f, yaw = %.3f | target x = %.3f, y = %.3f",
+                         x_, y_, yaw_, target_x_, target_y_);
+  }
+
+  void start_segment() {
+    const std::vector<double> &wp = waypoints_[index_];
+    const double dx = wp[0];
+    const double dy = wp[1];
+    target_x_ = x_ + std::cos(yaw_) * dx - std::sin(yaw_) * dy;
+    target_y_ = y_ + std::sin(yaw_) * dx + std::cos(yaw_) * dy;
+    segment_started_ = true;
+    RCLCPP_INFO(get_logger(), "Waypoint %zu: dx = %.2f, dy = %.2f -> target x = %.3f, y = %.3f",
+                index_ + 1, dx, dy, target_x_, target_y_);
   }
 
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
@@ -47,6 +64,17 @@ private:
   double y_ = 0.0;
   double yaw_ = 0.0;
   bool odom_received_ = false;
+
+  const std::vector<std::vector<double>> waypoints_ = {
+      {0.0, 1.0, 0.0},   {0.0, -1.0, 0.0},
+      {0.0, -1.0, 0.0},  {0.0, 1.0, 0.0},
+      {1.0, 1.0, 0.0},   {-1.0, -1.0, 0.0},
+      {1.0, -1.0, 0.0},  {-1.0, 1.0, 0.0},
+      {1.0, 0.0, 0.0},   {-1.0, 0.0, 0.0}};
+  size_t index_ = 0;
+  bool segment_started_ = false;
+  double target_x_ = 0.0;
+  double target_y_ = 0.0;
 };
 
 int main(int argc, char **argv) {
