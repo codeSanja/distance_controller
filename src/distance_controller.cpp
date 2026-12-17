@@ -20,8 +20,9 @@ public:
         "/odometry/filtered", 10,
         std::bind(&DistanceController::odom_callback, this, std::placeholders::_1));
     timer_ = create_wall_timer(100ms, std::bind(&DistanceController::control_loop, this));
-    RCLCPP_INFO(get_logger(), "Distance controller started: Kp = %.2f, Ki = %.2f, Kd = %.2f",
-                kp_, ki_, kd_);
+    RCLCPP_INFO(get_logger(),
+                "Distance controller started: Kp = %.2f, Ki = %.2f, Kd = %.2f, max speed = %.2f",
+                kp_, ki_, kd_, max_speed_);
   }
 
 private:
@@ -61,14 +62,18 @@ private:
 
     if (!reached_ && distance < tolerance_) {
       reached_ = true;
-      RCLCPP_INFO(get_logger(), "Reached waypoint %zu: traveled = %.3f, distance left = %.3f",
-                  index_ + 1, traveled, distance);
+      const double seconds = (now() - segment_start_time_).seconds();
+      RCLCPP_INFO(get_logger(),
+                  "Reached waypoint %zu in %.1f s: traveled = %.3f, distance left = %.3f",
+                  index_ + 1, seconds, traveled, distance);
     }
 
     if (reached_) {
       cmd_vel_pub_->publish(cmd);
       pause_ticks_++;
       if (pause_ticks_ >= pause_ticks_max_) {
+        RCLCPP_INFO(get_logger(), "Waypoint %zu settled: traveled = %.3f, distance left = %.3f",
+                    index_ + 1, traveled, distance);
         index_++;
         segment_started_ = false;
       }
@@ -113,6 +118,7 @@ private:
     prev_error_ = std::hypot(target_x_ - x_, target_y_ - y_);
     reached_ = false;
     pause_ticks_ = 0;
+    segment_start_time_ = now();
     segment_started_ = true;
     RCLCPP_INFO(get_logger(), "Waypoint %zu: dx = %.2f, dy = %.2f -> target x = %.3f, y = %.3f",
                 index_ + 1, dx, dy, target_x_, target_y_);
@@ -138,18 +144,19 @@ private:
   bool reached_ = false;
   int pause_ticks_ = 0;
   const int pause_ticks_max_ = 20;
+  rclcpp::Time segment_start_time_;
   double start_x_ = 0.0;
   double start_y_ = 0.0;
   double target_x_ = 0.0;
   double target_y_ = 0.0;
 
-  const double kp_ = 1.0;
+  const double kp_ = 1.5;
   const double ki_ = 0.1;
-  const double kd_ = 0.2;
+  const double kd_ = 0.4;
   const double dt_ = 0.1;
-  const double max_speed_ = 0.5;
+  const double max_speed_ = 0.8;
   const double integral_max_ = 0.5;
-  const double tolerance_ = 0.02;
+  const double tolerance_ = 0.01;
   double integral_ = 0.0;
   double prev_error_ = 0.0;
 };
