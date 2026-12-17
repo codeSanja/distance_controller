@@ -40,15 +40,39 @@ private:
     if (!segment_started_) {
       start_segment();
     }
-    RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
-                         "x = %.3f, y = %.3f, yaw = %.3f | target x = %.3f, y = %.3f",
-                         x_, y_, yaw_, target_x_, target_y_);
+
+    const double ex = target_x_ - x_;
+    const double ey = target_y_ - y_;
+    const double distance = std::hypot(ex, ey);
+    const double traveled = std::hypot(x_ - start_x_, y_ - start_y_);
+
+    geometry_msgs::msg::Twist cmd;
+    if (distance < tolerance_) {
+      cmd_vel_pub_->publish(cmd);
+      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
+                           "Reached waypoint %zu: traveled = %.3f, distance left = %.3f",
+                           index_ + 1, traveled, distance);
+      return;
+    }
+
+    const double ex_robot = std::cos(yaw_) * ex + std::sin(yaw_) * ey;
+    const double ey_robot = -std::sin(yaw_) * ex + std::cos(yaw_) * ey;
+    const double speed = kp_ * distance;
+    cmd.linear.x = speed * ex_robot / distance;
+    cmd.linear.y = speed * ey_robot / distance;
+    cmd_vel_pub_->publish(cmd);
+
+    RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500,
+                         "traveled = %.3f, distance left = %.3f, speed = %.3f",
+                         traveled, distance, speed);
   }
 
   void start_segment() {
     const std::vector<double> &wp = waypoints_[index_];
     const double dx = wp[0];
     const double dy = wp[1];
+    start_x_ = x_;
+    start_y_ = y_;
     target_x_ = x_ + std::cos(yaw_) * dx - std::sin(yaw_) * dy;
     target_y_ = y_ + std::sin(yaw_) * dx + std::cos(yaw_) * dy;
     segment_started_ = true;
@@ -73,8 +97,13 @@ private:
       {1.0, 0.0, 0.0},   {-1.0, 0.0, 0.0}};
   size_t index_ = 0;
   bool segment_started_ = false;
+  double start_x_ = 0.0;
+  double start_y_ = 0.0;
   double target_x_ = 0.0;
   double target_y_ = 0.0;
+
+  const double kp_ = 0.5;
+  const double tolerance_ = 0.02;
 };
 
 int main(int argc, char **argv) {
