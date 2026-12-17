@@ -40,7 +40,7 @@ private:
       max_speed_ = 0.8;
       break;
     case 2:
-      waypoints_ = {{0.3, 0.0, 0.0}, {0.0, -0.3, 0.0}, {0.0, 0.3, 0.0}, {-0.3, 0.0, 0.0}};
+      waypoints_ = {{1.09, 0.0, 0.0}, {0.0, -0.64, 0.0}, {0.0, 0.64, 0.0}, {-1.09, 0.0, 0.0}};
       max_speed_ = 0.3;
       break;
     default:
@@ -58,6 +58,10 @@ private:
     odom_received_ = true;
   }
 
+  double normalize(double angle) {
+    return std::atan2(std::sin(angle), std::cos(angle));
+  }
+
   void control_loop() {
     if (!odom_received_) {
       return;
@@ -66,8 +70,8 @@ private:
     geometry_msgs::msg::Twist cmd;
     if (index_ >= waypoints_.size()) {
       cmd_vel_pub_->publish(cmd);
-      RCLCPP_INFO(get_logger(), "All %zu waypoints done, final x = %.3f, y = %.3f",
-                  waypoints_.size(), x_, y_);
+      RCLCPP_INFO(get_logger(), "All %zu waypoints done, final x = %.3f, y = %.3f, yaw = %.3f",
+                  waypoints_.size(), x_, y_, yaw_);
       timer_->cancel();
       rclcpp::shutdown();
       return;
@@ -86,8 +90,9 @@ private:
       reached_ = true;
       const double seconds = (now() - segment_start_time_).seconds();
       RCLCPP_INFO(get_logger(),
-                  "Reached waypoint %zu in %.1f s: traveled = %.3f, distance left = %.3f",
-                  index_ + 1, seconds, traveled, distance);
+                  "Reached waypoint %zu in %.1f s: traveled = %.3f, distance left = %.3f, "
+                  "yaw error = %.3f",
+                  index_ + 1, seconds, traveled, distance, normalize(hold_yaw_ - yaw_));
     }
 
     if (reached_) {
@@ -117,11 +122,14 @@ private:
     const double ey_robot = -std::sin(yaw_) * ex + std::cos(yaw_) * ey;
     cmd.linear.x = speed * ex_robot / distance;
     cmd.linear.y = speed * ey_robot / distance;
+
+    const double yaw_error = normalize(hold_yaw_ - yaw_);
+    cmd.angular.z = std::clamp(kp_yaw_ * yaw_error, -max_yaw_rate_, max_yaw_rate_);
     cmd_vel_pub_->publish(cmd);
 
     RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500,
-                         "left = %.3f | P = %.3f, I = %.3f, D = %.3f -> speed = %.3f",
-                         distance, p_term, i_term, d_term, speed);
+                         "left = %.3f | P = %.3f, I = %.3f, D = %.3f -> speed = %.3f | yaw error = %.3f",
+                         distance, p_term, i_term, d_term, speed, yaw_error);
   }
 
   void start_segment() {
@@ -131,11 +139,12 @@ private:
     if (index_ == 0) {
       target_x_ = x_;
       target_y_ = y_;
+      hold_yaw_ = yaw_;
     }
     start_x_ = x_;
     start_y_ = y_;
-    target_x_ += std::cos(yaw_) * dx - std::sin(yaw_) * dy;
-    target_y_ += std::sin(yaw_) * dx + std::cos(yaw_) * dy;
+    target_x_ += std::cos(hold_yaw_) * dx - std::sin(hold_yaw_) * dy;
+    target_y_ += std::sin(hold_yaw_) * dx + std::cos(hold_yaw_) * dy;
     integral_ = 0.0;
     prev_error_ = std::hypot(target_x_ - x_, target_y_ - y_);
     reached_ = false;
@@ -167,6 +176,7 @@ private:
   double start_y_ = 0.0;
   double target_x_ = 0.0;
   double target_y_ = 0.0;
+  double hold_yaw_ = 0.0;
 
   const double kp_ = 1.5;
   const double ki_ = 0.1;
@@ -175,6 +185,8 @@ private:
   double max_speed_ = 0.8;
   const double integral_max_ = 0.5;
   const double tolerance_ = 0.01;
+  const double kp_yaw_ = 1.0;
+  const double max_yaw_rate_ = 0.5;
   double integral_ = 0.0;
   double prev_error_ = 0.0;
 };
